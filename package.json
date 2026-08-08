@@ -1,0 +1,32 @@
+{
+  "name": "nbcoin-auto-miner",
+  "version": "0.2.1",
+  "description": "Linux VPS automation tool for NBCOIN check-in",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node --test dist/tests/*.test.js",
+    "vps": "npm run build && node dist/src/vps/cli.js",
+    "vps:start": "node dist/src/vps/cli.js",
+    "vps:once": "npm run build && node dist/src/vps/cli.js --once",
+    "vps:test-telegram": "npm run build && node dist/src/vps/cli.js --test-telegram",
+    "vps:doctor": "npm run build && node dist/src/vps/cli.js --doctor"
+  },
+  "keywords": [
+    "linux",
+    "automation",
+    "nbcoin",
+    "vps",
+    "playwright"
+  ],
+  "author": "",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "playwright": "^1.60.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.0"
+  }
+}
