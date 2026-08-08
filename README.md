@@ -1,4 +1,4 @@
-# NBCOIN Linux VPS 自动签到 v0.2.1
+# NBCOIN Linux VPS 自动签到 v0.2.2
 
 这是专门用于 Ubuntu/Debian VPS 的无界面版本。程序使用 Playwright Chromium 自动登录 `https://nbposer.com/#/mining`、读取当前倒计时、到点等待 `Start` 并点击，不需要远程桌面保持连接。
 
@@ -29,6 +29,7 @@ sudo bash vps/install-vps.sh
 ```
 
 安装脚本会安装 Node.js、Playwright Chromium 和系统依赖，自动创建 swap，编译程序并创建 `nbcoin-vps` 服务。
+所有 VPS 命令都固定使用项目内安装的 Chromium，避免手动执行时错误访问 `/root/.cache/ms-playwright`。
 
 ## 配置三个账号
 
