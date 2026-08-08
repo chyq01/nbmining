@@ -17,6 +17,7 @@ type BrowserContextLike = {
 
 type PageLike = {
   goto(url: string, options?: Record<string, unknown>): Promise<unknown>;
+  reload(options?: Record<string, unknown>): Promise<unknown>;
   waitForTimeout(ms: number): Promise<void>;
   evaluate<T>(pageFunction: string | (() => T | Promise<T>), arg?: unknown): Promise<T>;
   screenshot(options: Record<string, unknown>): Promise<Buffer>;
@@ -252,10 +253,16 @@ export class VpsAutomationService {
       }
       if (decision.kind === "clickStart") return await this.clickStartAndConfirm(account, page);
 
-      if (pollCount > 0 && pollCount % 15 === 0) {
-        await this.log(account, "info", "仍未看到 Start，刷新挖矿页后继续等待。");
-        await page.goto(MINING_URL, { waitUntil: "domcontentloaded", timeout: 45000 });
+      if (pollCount > 0 && pollCount % 5 === 0) {
+        await this.log(account, "info", "仍未看到 Start，正在强刷挖矿页。");
+        await page.reload({ waitUntil: "domcontentloaded", timeout: 45000 });
         await page.waitForTimeout(2500);
+        const refreshed = await this.readSnapshot(page);
+        await this.log(
+          account,
+          "info",
+          `强刷后状态：倒计时 ${refreshed.countdownText ?? "未识别"}，按钮 ${refreshed.buttonText ?? "未识别"}。`
+        );
       }
 
       pollCount += 1;
@@ -313,7 +320,7 @@ export class VpsAutomationService {
       await delay(2000);
       if (attempt === 7) {
         await this.log(account, "info", "已点击 Start，刷新页面确认新的倒计时。");
-        await page.goto(MINING_URL, { waitUntil: "domcontentloaded", timeout: 45000 });
+        await page.reload({ waitUntil: "domcontentloaded", timeout: 45000 });
         await page.waitForTimeout(2500);
       }
       snapshot = await this.readSnapshot(page);

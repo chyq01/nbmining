@@ -1,4 +1,4 @@
-# NBCOIN Linux VPS 自动签到 v0.2.2
+# NBCOIN Linux VPS 自动签到 v0.2.3
 
 这是专门用于 Ubuntu/Debian VPS 的无界面版本。程序使用 Playwright Chromium 自动登录 `https://nbposer.com/#/mining`、读取当前倒计时、到点等待 `Start` 并点击，不需要远程桌面保持连接。
 
@@ -6,7 +6,7 @@
 
 - 每个账号使用独立的持久化 Chromium 会话，Cookie 和登录状态不会串号。
 - 读取正数倒计时后计算北京时间的下次执行时间，到点前不访问 NBCOIN。
-- 到点后每 2 秒检查当前挖矿按钮，每 30 秒刷新一次页面，最多等待 10 分钟。
+- 到点后每 2 秒检查当前挖矿按钮，每 10 秒执行一次 Chromium 硬刷新，最多等待 10 分钟。
 - 只有点击 `Start` 后读取到新的正数倒计时，才判定签到成功并发送通知。
 - 页面下方历史记录中的 `Mining Reward Completed` 不会再被当成当前签到状态。
 - 三个账号顺序执行，只在账号之间等待 2 秒。

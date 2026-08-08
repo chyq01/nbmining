@@ -1,6 +1,6 @@
 {
   "name": "nbcoin-auto-miner",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Linux VPS automation tool for NBCOIN check-in",
   "type": "module",
   "private": true,
