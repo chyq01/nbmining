@@ -66,40 +66,51 @@ async function main(): Promise<void> {
 
   console.log(`NBCOIN VPS 自动签到 v${APP_VERSION} 已启动。配置：${configPath}`);
   startMonitorServer(config, dataDir);
-  new TelegramNotifier().startCommandLoop(config);
+  const reschedule = createScheduler(config, service);
+  new TelegramNotifier().startCommandLoop(config, service, reschedule, dataDir);
   await service.runDueAccounts(config.settings.autoRefreshOnStart);
-  scheduleLoop(config, service);
+  reschedule();
 }
 
-function scheduleLoop(config: Awaited<ReturnType<typeof loadVpsConfig>>, service: VpsAutomationService): void {
-  const hasWaitingStart = config.accounts.some((account) => account.enabled && account.lastStatus === "waitingStartButton");
-  if (hasWaitingStart) {
-    console.log("有账号正在等待 Start，2 秒后继续检查。");
-    setTimeout(() => void runAndReschedule(config, service), 2000);
-    return;
-  }
+function createScheduler(config: Awaited<ReturnType<typeof loadVpsConfig>>, service: VpsAutomationService): () => void {
+  let timer: NodeJS.Timeout | null = null;
 
-  const next = findNextWakeAccount(config.accounts);
+  const schedule = (): void => {
+    if (timer) clearTimeout(timer);
+    if (service.isBusy()) {
+      timer = setTimeout(schedule, 2000);
+      return;
+    }
+    const hasWaitingStart = config.accounts.some((account) => account.enabled && account.lastStatus === "waitingStartButton");
+    if (hasWaitingStart) {
+      console.log("有账号正在等待 Start，2 秒后继续检查。");
+      timer = setTimeout(() => void runAndReschedule(), 2000);
+      return;
+    }
 
-  if (!next) {
-    console.log("没有可安排的下次执行时间。10 分钟后重新检查本地状态，不访问 NBCOIN。");
-    setTimeout(() => scheduleLoop(config, service), 10 * 60 * 1000);
-    return;
-  }
+    const next = findNextWakeAccount(config.accounts);
+    if (!next) {
+      console.log("没有可安排的下次执行时间。10 分钟后重新检查本地状态，不访问 NBCOIN。");
+      timer = setTimeout(schedule, 10 * 60 * 1000);
+      return;
+    }
 
-  const delayMs = Math.max(0, next.time - Date.now());
-  console.log(`已安排下次唤醒：北京时间 ${formatBeijingTime(next.account.nextRunAt)}（${next.account.label}）`);
-  setTimeout(() => void runAndReschedule(config, service), delayMs);
-}
+    const delayMs = Math.max(0, next.time - Date.now());
+    console.log(`已安排下次唤醒：北京时间 ${formatBeijingTime(next.account.nextRunAt)}（${next.account.label}）`);
+    timer = setTimeout(() => void runAndReschedule(), delayMs);
+  };
 
-async function runAndReschedule(config: Awaited<ReturnType<typeof loadVpsConfig>>, service: VpsAutomationService): Promise<void> {
-  try {
-    await service.runDueAccounts(false);
-  } catch (error) {
-    console.error(`自动唤醒执行失败：${error instanceof Error ? error.stack ?? error.message : error}`);
-  } finally {
-    scheduleLoop(config, service);
-  }
+  const runAndReschedule = async (): Promise<void> => {
+    try {
+      await service.runDueAccounts(false);
+    } catch (error) {
+      console.error(`自动唤醒执行失败：${error instanceof Error ? error.stack ?? error.message : error}`);
+    } finally {
+      schedule();
+    }
+  };
+
+  return schedule;
 }
 
 main().catch((error) => {

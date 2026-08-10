@@ -1,4 +1,4 @@
-import { mkdir, appendFile } from "node:fs/promises";
+import { mkdir, appendFile, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { nextRunFromCountdown, parseCountdownToMs } from "../shared/mining.js";
@@ -36,6 +36,8 @@ export class VpsAutomationService {
   private readonly logFile: string;
   private readonly telegram = new TelegramNotifier();
   private lastMaintenanceAt = 0;
+  private taskTail: Promise<void> = Promise.resolve();
+  private pendingTaskCount = 0;
 
   constructor(
     private readonly config: VpsConfig,
@@ -48,18 +50,99 @@ export class VpsAutomationService {
 
   async runDueAccounts(includeUnscheduled = false): Promise<void> {
     const dueAccounts = selectDueAccounts(this.config.accounts, Date.now(), includeUnscheduled);
-
     if (dueAccounts.length === 0) return;
-    for (let index = 0; index < dueAccounts.length; index += 1) {
-      const account = dueAccounts[index];
-      await this.runAccount(account);
-      if (index < dueAccounts.length - 1 && this.config.settings.accountIntervalSeconds > 0) {
-        await delay(this.config.settings.accountIntervalSeconds * 1000);
-      }
-    }
+    await this.enqueue(() => this.runAccountsInternal(dueAccounts, "execute"));
   }
 
   async runAccount(account: VpsAccountConfig): Promise<RunResult> {
+    return await this.enqueue(() => this.runAccountInternal(account));
+  }
+
+  async runAllAccounts(): Promise<RunResult[]> {
+    return await this.enqueue(() => this.runAccountsInternal(this.config.accounts.filter((account) => account.enabled), "execute"));
+  }
+
+  async refreshAccount(account: VpsAccountConfig): Promise<RunResult> {
+    return await this.enqueue(() => this.runSingleAttempt(account, "inspect"));
+  }
+
+  async refreshAllAccounts(): Promise<RunResult[]> {
+    return await this.enqueue(() => this.runAccountsInternal(this.config.accounts.filter((account) => account.enabled), "inspect"));
+  }
+
+  async reloginAccount(account: VpsAccountConfig): Promise<RunResult> {
+    return await this.enqueue(async () => {
+      const sessionDir = path.join(this.dataDir, "sessions", account.id);
+      await rm(sessionDir, { recursive: true, force: true });
+      account.nextRunAt = null;
+      account.lastStatus = "loggedOut";
+      account.lastMessage = "Telegram 指令已清除登录缓存，正在重新登录。";
+      account.lastScreenshotPath = null;
+      account.updatedAt = new Date().toISOString();
+      await this.saveConfig();
+      return await this.runAccountInternal(account);
+    });
+  }
+
+  async setAccountEnabled(account: VpsAccountConfig, enabled: boolean): Promise<void> {
+    await this.enqueue(async () => {
+      account.enabled = enabled;
+      account.lastMessage = enabled ? "已通过 Telegram 恢复账号。" : "已通过 Telegram 暂停账号。";
+      account.updatedAt = new Date().toISOString();
+      await this.saveConfig();
+    });
+  }
+
+  async setAllAccountsEnabled(enabled: boolean): Promise<void> {
+    await this.enqueue(async () => {
+      for (const account of this.config.accounts) {
+        account.enabled = enabled;
+        account.lastMessage = enabled ? "已通过 Telegram 恢复账号。" : "已通过 Telegram 暂停账号。";
+        account.updatedAt = new Date().toISOString();
+      }
+      await this.saveConfig();
+    });
+  }
+
+  async readRecentLogs(maxLines = 20): Promise<string> {
+    try {
+      const content = await readFile(this.logFile, "utf8");
+      const lines = content.trim().split("\n").filter(Boolean).slice(-maxLines);
+      return lines.length ? lines.join("\n") : "暂无日志。";
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return "暂无日志。";
+      throw error;
+    }
+  }
+
+  isBusy(): boolean {
+    return this.pendingTaskCount > 0;
+  }
+
+  private async enqueue<T>(task: () => Promise<T>): Promise<T> {
+    this.pendingTaskCount += 1;
+    const result = this.taskTail.then(task, task);
+    this.taskTail = result.then(() => undefined, () => undefined);
+    try {
+      return await result;
+    } finally {
+      this.pendingTaskCount -= 1;
+    }
+  }
+
+  private async runAccountsInternal(accounts: VpsAccountConfig[], mode: "execute" | "inspect"): Promise<RunResult[]> {
+    const results: RunResult[] = [];
+    for (let index = 0; index < accounts.length; index += 1) {
+      const account = accounts[index];
+      results.push(mode === "execute" ? await this.runAccountInternal(account) : await this.runSingleAttempt(account, "inspect"));
+      if (index < accounts.length - 1 && this.config.settings.accountIntervalSeconds > 0) {
+        await delay(this.config.settings.accountIntervalSeconds * 1000);
+      }
+    }
+    return results;
+  }
+
+  private async runAccountInternal(account: VpsAccountConfig): Promise<RunResult> {
     const attempts = Math.max(1, this.config.settings.maxRetryAttempts + 1);
     let result: RunResult | null = null;
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
@@ -67,7 +150,7 @@ export class VpsAutomationService {
         await this.log(account, "warn", `第 ${attempt}/${attempts} 次重试`);
         await delay(2500);
       }
-      result = await this.runSingleAttempt(account);
+      result = await this.runSingleAttempt(account, "execute");
       if (result.status !== "failed") return result;
     }
 
@@ -79,7 +162,7 @@ export class VpsAutomationService {
     return this.result(account, "failed", finalResult.countdownText, retryAt, message);
   }
 
-  private async runSingleAttempt(account: VpsAccountConfig): Promise<RunResult> {
+  private async runSingleAttempt(account: VpsAccountConfig, mode: "execute" | "inspect"): Promise<RunResult> {
     await this.updateAccount(account, "readingCountdown", "正在打开挖矿页并读取状态。");
     await this.log(account, "info", "开始执行账号");
 
@@ -124,11 +207,21 @@ export class VpsAutomationService {
         await this.log(account, "info", `倒计时 ${decision.countdownText}，已安排北京时间 ${formatBeijingTime(decision.nextRunAt)}`);
         return this.result(account, "waitingCountdown", decision.countdownText, decision.nextRunAt, "等待倒计时结束");
       }
-      if (decision.kind === "clickStart") return await this.clickStartAndConfirm(account, page);
+      if (decision.kind === "clickStart") {
+        if (mode === "inspect") {
+          await this.updateAccount(account, "waitingStartButton", "页面已显示 Start，等待立即执行或自动签到。", null);
+          return this.result(account, "waitingStartButton", snapshot.countdownText, null, "页面已显示 Start");
+        }
+        return await this.clickStartAndConfirm(account, page);
+      }
       if (decision.kind === "unrecognized") {
         return await this.needsManual(account, `没有读到当前倒计时或挖矿按钮。页面片段：${snapshot.textSample ?? "未知"}`, page);
       }
 
+      if (mode === "inspect") {
+        await this.updateAccount(account, "waitingStartButton", "倒计时已结束，当前按钮仍为 Mining...。", null);
+        return this.result(account, "waitingStartButton", snapshot.countdownText, null, "倒计时已结束，当前按钮仍为 Mining...");
+      }
       return await this.waitForStartButton(account, page, snapshot);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -324,13 +417,15 @@ export class VpsAutomationService {
         await page.waitForTimeout(2500);
       }
       snapshot = await this.readSnapshot(page);
-      const countdownMs = parseCountdownToMs(snapshot.countdownText);
+      const countdownText = snapshot.countdownText;
+      const countdownMs = parseCountdownToMs(countdownText);
       if (countdownMs !== null && countdownMs > 0) {
-        const nextRunAt = nextRunFromCountdown(snapshot.countdownText);
-        await this.updateAccount(account, "miningStarted", `签到成功，新的剩余时间：${snapshot.countdownText}`, nextRunAt);
+        const nextRunAt = nextRunFromCountdown(countdownText);
+        await this.updateAccount(account, "miningStarted", `签到成功，新的剩余时间：${countdownText}`, nextRunAt);
         await this.log(account, "info", `签到成功，下一次北京时间 ${formatBeijingTime(nextRunAt)}`);
-        await this.telegram.sendSuccess(account, nextRunAt);
-        return this.result(account, "miningStarted", snapshot.countdownText, nextRunAt, "签到成功");
+        const screenshotPath = await this.captureScreenshot(account, page, "success");
+        await this.telegram.sendSuccess(account, countdownText as string, nextRunAt, screenshotPath);
+        return this.result(account, "miningStarted", countdownText, nextRunAt, "签到成功");
       }
     }
 

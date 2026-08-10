@@ -1,4 +1,4 @@
-# NBCOIN Linux VPS 自动签到 v0.2.3
+# NBCOIN Linux VPS 自动签到 v0.3.0
 
 这是专门用于 Ubuntu/Debian VPS 的无界面版本。程序使用 Playwright Chromium 自动登录 `https://nbposer.com/#/mining`、读取当前倒计时、到点等待 `Start` 并点击，不需要远程桌面保持连接。
 
@@ -7,7 +7,7 @@
 - 每个账号使用独立的持久化 Chromium 会话，Cookie 和登录状态不会串号。
 - 读取正数倒计时后计算北京时间的下次执行时间，到点前不访问 NBCOIN。
 - 到点后每 2 秒检查当前挖矿按钮，每 10 秒执行一次 Chromium 硬刷新，最多等待 10 分钟。
-- 只有点击 `Start` 后读取到新的正数倒计时，才判定签到成功并发送通知。
+- 只有点击 `Start` 后读取到新的正数倒计时，才判定签到成功。成功通知会附带新倒计时和 Mining 页截图。
 - 页面下方历史记录中的 `Mining Reward Completed` 不会再被当成当前签到状态。
 - 三个账号顺序执行，只在账号之间等待 2 秒。
 - 普通网络错误立即重试两次，仍失败则默认 30 分钟后重试。
@@ -104,9 +104,9 @@ http://你的VPS-IP:8787
 sudo ufw allow 8787/tcp
 ```
 
-## Telegram 通知
+## Telegram 通知与远程控制
 
-配置 Token 和 Chat ID 后，程序会推送签到成功以及登录失效、验证码、识别失败、等待 `Start` 超时等异常。测试通知：
+配置 Token 和 Chat ID 后，程序会推送签到成功以及登录失效、验证码、识别失败、等待 `Start` 超时等异常。签到成功通知包含账号、成功时间、新倒计时、下次执行时间和成功截图。测试通知：
 
 ```sh
 cd /opt/nbcoin-auto-miner
@@ -116,7 +116,25 @@ set +a
 npm run vps:test-telegram
 ```
 
-给机器人发送 `/status`，可以查看三个账号的本地状态和下次执行时间。这个命令不会打开 NBCOIN 网页。
+机器人只处理 `NBCOIN_TELEGRAM_CHAT_ID` 对应聊天发送的命令。浏览器任务会排队执行，同一时间只运行一个账号。
+
+```text
+/status                 查看三个账号状态、剩余时间和下次执行时间
+/refresh account-1      只刷新指定账号的网页时间，不点击 Start
+/refreshall             依次刷新全部已启用账号
+/check account-1        检测页面、登录、倒计时和按钮状态
+/run account-1          立即检查指定账号，出现 Start 时点击
+/runall                 依次立即执行全部已启用账号
+/relogin account-1      申请清除指定账号 Cookie 并重新登录
+/pause account-1        暂停指定账号
+/resume account-1       恢复指定账号
+/pauseall               申请暂停全部账号
+/resumeall              恢复全部账号
+/logs                   查看最近 20 行日志
+/help                   查看命令说明
+```
+
+`/relogin` 和 `/pauseall` 会要求在 2 分钟内发送机器人给出的 `/confirm ...` 指令。指令参数可使用 `account-1`、`account-2`、`account-3`、账号备注名或邮箱。
 
 ## 数据保存位置
 
